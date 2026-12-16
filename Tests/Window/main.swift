@@ -1,0 +1,154 @@
+import AppKit
+import ServiceManagement
+
+final class TestLogin: LoginService {
+    var status: SMAppService.Status = .notRegistered
+    func register() throws { status = .enabled }
+    func unregister() throws { status = .notRegistered }
+}
+let login = TestLogin()
+func loginOption() -> MenuAction {
+    let menu = NSMenu()
+    LoginItem.addOption(to: menu, service: login)
+    return menu.items.first! as! MenuAction
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let d = AppController()
+precondition(loginOption().state == .off)
+loginOption().run()
+precondition(login.status == .enabled && loginOption().state == .on)
+loginOption().run()
+precondition(login.status == .notRegistered && loginOption().state == .off)
+login.status = .requiresApproval
+precondition(loginOption().title.contains("待允许") && loginOption().state == .off)
+login.status = .enabled
+precondition(loginOption().state == .on)
+print("PASS: login menu with simulated registration, unregister, approval and external setting changes")
+let fm = FileManager.default
+let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? fm.removeItem(at: dir) }
+let f = dir.appendingPathComponent("test.json")
+try d.prepare(file: f, present: false)
+func capture(_ name: String) throws {
+    d.board.layoutSubtreeIfNeeded()
+    d.board.displayIfNeeded()
+    guard CommandLine.arguments.count > 1 else { return }
+    let v = d.board
+    let bitmap = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    v.cacheDisplay(in: v.bounds, to: bitmap)
+    try bitmap.representation(using: .png, properties: [:])!.write(
+        to: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(name + ".png"))
+}
+precondition(
+    d.panel.level == .floating && !d.panel.hidesOnDeactivate && d.panel.collectionBehavior.contains(.canJoinAllSpaces))
+precondition(d.board.frame.height == 310 && d.rows.isEmpty)
+try capture("empty")
+d.togglePin()
+precondition(d.panel.level == .normal && !d.state.pinned)
+d.togglePin()
+d.input.stringValue = "整理明天的会议提纲"
+d.submitInput()
+precondition(d.state.remaining == 1 && d.input.stringValue.isEmpty)
+d.input.stringValue = "下班路上取快递\n看 20 分钟书\n晚饭后去散步"
+d.submitInput()
+precondition(d.state.remaining == 4)
+d.input.stringValue = "未发送的草稿"
+let beforeEdit = d.state.entries[2]
+d.rows[2].edit?()
+let inline = d.editingRow!.editor!
+precondition(inline.string == beforeEdit.text && inline.isDescendant(of: d.rows[2]))
+precondition(d.input.stringValue == "未发送的草稿" && d.input.placeholder == "添加待办…")
+inline.string = "读书 20 分钟"
+try capture("inline")
+inline.insertNewline(nil)
+precondition(d.editingRow == nil)
+precondition(d.state.entries[2].text == "读书 20 分钟" && d.input.stringValue == "未发送的草稿")
+precondition(d.state.entries[2].addedOn == beforeEdit.addedOn)
+d.rows[1].edit?()
+d.editingRow!.editor!.string = "取消的改动"
+d.editingRow!.editor!.cancelOperation(nil)
+precondition(d.state.entries[1].text == "下班路上取快递" && d.editingRow == nil)
+d.rows[1].edit?()
+d.editingRow!.editor!.string = "   "
+d.editingRow!.editor!.insertNewline(nil)
+precondition(d.state.entries[1].text == "下班路上取快递" && d.editingRow == nil)
+d.rows[1].edit?()
+let focusTest = d.editingRow!.editor!
+precondition(d.panel.makeFirstResponder(focusTest))
+focusTest.string = "测试点击别处保存"
+precondition(d.panel.makeFirstResponder(nil))
+RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+precondition(d.state.entries[1].text == "测试点击别处保存" && d.editingRow == nil)
+d.undo()
+precondition(d.input.stringValue == "未发送的草稿" && d.state.entries[1].text == "下班路上取快递")
+d.rows[0].edit?()
+d.editingRow!.editor!.string = "切换编辑时保存"
+d.startEdit(d.state.entries[2])
+precondition(d.state.entries[0].text == "切换编辑时保存" && d.editingRow?.item.id == beforeEdit.id)
+d.editingRow!.editor!.cancelOperation(nil)
+d.undo()
+print("PASS: row-local editing, independent draft, Return, Escape, empty, focus loss, switch rows, undo")
+d.input.stringValue = ""
+let ids = d.state.entries.map(\.id)
+d.star(ids[0])
+d.check(ids[3])
+precondition(d.rows.count == 3 && d.state.completed.count == 1)
+try capture("light")
+d.footer?.fired()
+precondition(d.rows.count == 4 && d.state.expanded)
+let finished = d.rows.first { $0.item.id == ids[3] }!
+precondition(finished.dateLine.contains("完成 ") && finished.dateLine.contains("添加 "))
+precondition(
+    d.rows.allSatisfy { row in
+        (row.dateLine as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width < Row.available
+    })
+try capture("dates")
+d.change { $0.theme = "dark" }
+try capture("night")
+d.startEdit(finished.item)
+d.editingRow!.editor!.string = "修改已完成的任务"
+try capture("inline-night")
+d.editingRow!.editor!.insertNewline(nil)
+precondition(d.state.completed.first!.text == "修改已完成的任务" && d.state.completed.first!.doneAt == finished.item.doneAt)
+d.undo()
+precondition(d.state.completed.first == finished.item)
+d.toggleCompact()
+precondition(d.panel.frame.width == miniWidth && d.panel.frame.height == 48)
+precondition(d.input.isHidden && d.scroll.isHidden)
+try capture("small")
+d.toggleCompact()
+d.check(ids[3])
+precondition(d.state.remaining == 4)
+precondition(d.rows.allSatisfy { $0.item.addedOn != nil && !$0.dateLine.contains("完成") })
+d.undo()
+precondition(d.rows.first(where: { $0.item.id == ids[3] })?.dateLine == finished.dateLine)
+d.check(ids[3])
+d.remove(ids[0])
+precondition(d.state.entries.count == 3)
+d.undoButton?.fired()
+precondition(d.state.entries.count == 4 && d.state.entries[0].starred)
+d.change {
+    $0.theme = "light"
+    $0.add("很长的中文待办需要正确换行，测试一下窗口能否完整地显示中文和英文 mixed content 🖌️")
+}
+d.rows[1].inside = true
+try capture("long")
+d.rows.last!.edit?()
+try capture("inline-long")
+d.editingRow!.editor!.cancelOperation(nil)
+d.check(ids[1])
+d.clearCompleted()
+precondition(d.state.entries.count == 4 && d.state.completed.isEmpty)
+d.undo()
+precondition(d.state.entries.count == 5 && d.state.completed.count == 1)
+d.change { s in for i in 0...40 { s.add("test \(i)") } }
+precondition(d.panel.frame.height < 500 && d.document.frame.height > d.scroll.frame.height)
+d.rows.last?.scrollToVisible()
+precondition(d.scroll.contentView.bounds.minY > 0)
+let restart = try ListStore(file: f)
+precondition(d.state == restart.state)
+print(
+    "PASS: floating, pin, add, star, check, hide/show completed, appearance, mini, restore, delete, undo, clear, scrolling, reload"
+)
