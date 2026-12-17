@@ -1,11 +1,7 @@
 import AppKit
 
-let boardWidth: CGFloat = 348
-let miniWidth: CGFloat = 212
-let rowWidth: CGFloat = 328
 let topOfRows: CGFloat = 155
 let footerHeight: CGFloat = 44
-let composeFrame = NSRect(x: 16, y: 105, width: 316, height: 41)
 
 class Canvas: NSView {
     override var isFlipped: Bool { true }
@@ -158,6 +154,11 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     var keys: ((String) -> Bool)?
+    var step: ((Int) -> Bool)?
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 123 || event.keyCode == 124, step?(event.keyCode == 123 ? -1 : 1) == true { return }
+        super.keyDown(with: event)
+    }
     var commandPaste: (() -> Bool)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let cmd = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -208,12 +209,40 @@ final class Board: DragSurface {
     var state = ListState()
     var focused = false { didSet { needsDisplay = true } }
     var feedback: String? { didSet { needsDisplay = true } }
+    var glass = false
+    var page: MiniPage?
+    var step: ((Int) -> Void)?
+    var composeFrame: NSRect { .init(x: 16, y: 105, width: bounds.width - 32, height: 41) }
+    private var horizontalDelta: CGFloat = 0
+    private var swiped = false
+    override func scrollWheel(with event: NSEvent) {
+        guard state.compact, let page, page.count > 1 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase.contains(.began) {
+            horizontalDelta = 0
+            swiped = false
+        }
+        guard event.momentumPhase.isEmpty, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return }
+        if event.phase.isEmpty && !event.hasPreciseScrollingDeltas {
+            step?(event.scrollingDeltaX < 0 ? 1 : -1)
+            return
+        }
+        guard !swiped else { return }
+        horizontalDelta += event.scrollingDeltaX
+        if abs(horizontalDelta) > 34 {
+            swiped = !event.phase.isEmpty
+            step?(horizontalDelta < 0 ? 1 : -1)
+            horizontalDelta = 0
+        }
+    }
     var stamp = ""
-    func refreshDate() {
+    func refreshDate(_ date: Date) {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "zh_CN")
         fmt.dateFormat = "M月d日  EEEE"
-        let now = fmt.string(from: Date())
+        let now = fmt.string(from: date)
         if stamp != now {
             stamp = now
             needsDisplay = true
@@ -223,15 +252,34 @@ final class Board: DragSurface {
         let p = theme
         let total = state.entries.count
         let remaining = state.remaining
-        p.paper.setFill()
-        bounds.fill()
+        p.paper.withAlphaComponent(glass ? 0.46 : 1).setFill()
+        bounds.fill(using: .copy)
         if state.compact {
-            ring(.init(x: 15, y: 13, width: 22, height: 22), total, remaining, p)
-            let title = total == 0 ? "待办清单" : remaining == 0 ? "全部完成" : "还剩 \(remaining) 项"
-            label(title, 14, .semibold, p.ink, .init(x: 46, y: 0, width: 86, height: 48))
+            paintMini(p)
             return
         }
-        landscape(dark: night, paper: p.paper)
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        if bounds.width < defaultWidth {
+            transform.scale(by: bounds.width / defaultWidth)
+        } else {
+            transform.translateX(by: bounds.width - defaultWidth, yBy: 0)
+        }
+        transform.concat()
+        let sky = NSRect(x: 0, y: 0, width: defaultWidth, height: 102)
+        sky.clip()
+        if glass, let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            landscape(dark: night, paper: p.paper)
+            ctx.setBlendMode(.destinationOut)
+            let gradient = NSGradient(starting: .black, ending: .clear)!
+            gradient.draw(in: NSRect(x: 0, y: 0, width: 186, height: 102), angle: 0)
+            gradient.draw(in: NSRect(x: 0, y: 90, width: defaultWidth, height: 12), angle: 270)
+            ctx.endTransparencyLayer()
+        } else {
+            landscape(dark: night, paper: p.paper)
+        }
+        NSGraphicsContext.restoreGraphicsState()
         label("待办清单", 23, .semibold, p.ink, .init(x: 21, y: 16, width: 145, height: 35))
         label(stamp, 12.5, .medium, p.detail, .init(x: 22, y: 51, width: 145, height: 22))
         roundBox(
@@ -240,28 +288,34 @@ final class Board: DragSurface {
         if total == 0 || (remaining == 0 && !state.expanded) {
             let all = total != 0
             let mid = (topOfRows + bounds.height - (all || feedback != nil ? footerHeight : 0)) / 2
-            NSGraphicsContext.saveGraphicsState()
-            let t = NSAffineTransform()
-            t.translateX(by: 103, yBy: round(mid - 58))
-            t.concat()
-            planeArt(done: all, dark: night)
-            NSGraphicsContext.restoreGraphicsState()
+            let drawPlane = mid - topOfRows > 59
+            if drawPlane {
+                NSGraphicsContext.saveGraphicsState()
+                let t = NSAffineTransform()
+                t.translateX(by: round(bounds.midX - 71), yBy: round(mid - 58))
+                t.concat()
+                planeArt(done: all, dark: night)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            let shift: CGFloat = drawPlane ? 0 : -24
             label(
                 all ? "全部完成了" : "还没有待办", 14, .medium, p.ink,
-                .init(x: 0, y: mid + 2, width: bounds.width, height: 22), align: .center)
+                .init(x: 0, y: mid + shift + 2, width: bounds.width, height: 22), align: .center)
             label(
                 all ? "给自己一点休息时间吧" : "在上方输入，按回车添加", 12, .regular, p.muted,
-                .init(x: 0, y: mid + 26, width: bounds.width, height: 18), align: .center)
+                .init(x: 0, y: mid + shift + 26, width: bounds.width, height: 18), align: .center)
         }
         if total > 0 || feedback != nil {
             let y = bounds.height - footerHeight
             p.hair.setFill()
-            NSRect(x: 18, y: y, width: 312, height: 0.7).fill()
+            NSRect(x: 18, y: y, width: bounds.width - 36, height: 0.7).fill()
             if let feedback {
-                label(feedback, 12.5, .medium, p.ink, .init(x: 21, y: y, width: 245, height: 42))
+                label(feedback, 12.5, .medium, p.ink, .init(x: 21, y: y, width: bounds.width - 100, height: 42))
             } else {
                 if total == remaining {
-                    label("已完成 0", 12, .regular, p.detail, .init(x: 208, y: y, width: 119, height: 42), align: .right)
+                    label(
+                        "已完成 0", 12, .regular, p.detail, .init(x: bounds.width - 146, y: y, width: 119, height: 42),
+                        align: .right)
                 }
                 ring(.init(x: 21, y: y + 12, width: 18, height: 18), total, remaining, p)
                 label(

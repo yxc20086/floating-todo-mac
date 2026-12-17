@@ -61,12 +61,30 @@ extension AppController {
         for (title, style) in [("跟随系统", "system"), ("浅色", "light"), ("深色", "dark")] {
             sub.add(title, on: state.theme == style) { [weak self] in self?.change { $0.theme = style } }
         }
+        sub.divider()
+        sub.add("磨砂玻璃", on: preferences.glass) { [weak self] in
+            guard let self else { return }
+            self.preferences.glass.toggle()
+            self.applyAppearance()
+        }
         parent.submenu = sub
         menu.addItem(parent)
+        let alpha = NSMenuItem()
+        alpha.view = OpacityControl(value: preferences.opacity) { [weak self] value in
+            guard let self else { return }
+            self.preferences.opacity = value
+            self.applyAppearance()
+        }
+        menu.addItem(alpha)
+        menu.add(
+            "恢复默认大小", "arrow.counterclockwise", enabled: preferences.width != defaultWidth || preferences.height != nil
+        ) {
+            [weak self] in self?.resetSize()
+        }
         menu.add("移到当前屏幕右上角", "arrow.up.right") { [weak self] in
             guard let self else { return }
             let view = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? self.screen).visibleFrame
-            self.anchor = .init(x: view.maxX - boardWidth - 24, y: view.maxY - 24)
+            self.anchor = .init(x: view.maxX - self.preferences.width - 24, y: view.maxY - 24)
             self.show()
             self.windowDidMove(Notification(name: NSWindow.didMoveNotification))
         }
@@ -97,6 +115,40 @@ extension AppController {
         }
         menu.divider()
         menu.add("删除", "trash") { [weak self] in self?.remove(item.id) }
-        menu.popUp(positioning: nil, at: .init(x: 195, y: row.bounds.midY + 8), in: row)
+        menu.popUp(positioning: nil, at: .init(x: row.bounds.width - 133, y: row.bounds.midY + 8), in: row)
+    }
+}
+
+final class OpacityControl: NSView {
+    let slider: NSSlider
+    let percent = NSTextField(labelWithString: "")
+    let changed: (CGFloat) -> Void
+
+    init(value: CGFloat, changed: @escaping (CGFloat) -> Void) {
+        self.changed = changed
+        slider = NSSlider(value: round(value * 100), minValue: 35, maxValue: 100, target: nil, action: nil)
+        super.init(frame: .init(x: 0, y: 0, width: 225, height: 54))
+        let title = NSTextField(labelWithString: "窗口不透明度")
+        title.frame = .init(x: 18, y: 29, width: 130, height: 18)
+        title.font = .systemFont(ofSize: 13)
+        addSubview(title)
+        percent.frame = .init(x: 153, y: 29, width: 54, height: 18)
+        percent.alignment = .right
+        percent.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        percent.textColor = .secondaryLabelColor
+        addSubview(percent)
+        slider.frame = .init(x: 16, y: 5, width: 193, height: 21)
+        slider.isContinuous = true
+        slider.target = self
+        slider.action = #selector(slide)
+        slider.setAccessibilityLabel("窗口不透明度")
+        addSubview(slider)
+        percent.stringValue = "\(slider.integerValue)%"
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc func slide() {
+        let n = Int(slider.doubleValue.rounded())
+        percent.stringValue = "\(n)%"
+        changed(CGFloat(n) / 100)
     }
 }

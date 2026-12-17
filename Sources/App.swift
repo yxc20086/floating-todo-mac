@@ -4,9 +4,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var store: ListStore!
     var state: ListState { store.state }
     let panel = Panel(
-        contentRect: NSRect(x: 0, y: 0, width: boardWidth, height: 320), styleMask: [.borderless, .nonactivatingPanel],
+        contentRect: NSRect(x: 0, y: 0, width: defaultWidth, height: 320),
+        styleMask: [.borderless, .nonactivatingPanel, .resizable],
         backing: .buffered, defer: false)
+    let surface = NSView()
+    let effect = NSVisualEffectView()
     let board = Board()
+    var preferences = WindowPreferences()
+    var miniSelection: UUID?
+    var days = DayLabels()
     let input = Composer()
     let scroll = NSScrollView()
     let document = Canvas()
@@ -48,15 +54,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         panel.becomesKeyOnlyIfNeeded = true
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = board
+        prepareWindow()
         panel.delegate = self
         panel.initialFirstResponder = nil
         panel.isRestorable = false
-        board.wantsLayer = true
-        board.layer?.masksToBounds = true
-        board.layer?.cornerCurve = .continuous
-        board.layer?.borderWidth = 0.7
-        board.layer?.borderColor = color(0x829088, 0.23).cgColor
+        board.step = { [weak self] delta in self?.stepMini(delta) }
+        panel.step = { [weak self] delta in
+            guard let self, self.state.compact else { return false }
+            self.stepMini(delta)
+            return true
+        }
         board.toggleSize = { [weak self] in self?.toggleCompact() }
         board.menuHandler = { [weak self] in self?.openMenu() }
         panel.keys = { [weak self] key in
@@ -110,16 +117,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         board.addSubview(plus)
         board.addSubview(submit)
-        let defaults = UserDefaults.standard
+        let defaults = preferences.defaults
         if defaults.object(forKey: "left") != nil {
             anchor = .init(x: defaults.double(forKey: "left"), y: defaults.double(forKey: "top"))
         } else {
             let rect = screen.visibleFrame
-            anchor = .init(x: rect.maxX - boardWidth - 24, y: rect.maxY - 24)
+            anchor = .init(x: rect.maxX - preferences.width - 24, y: rect.maxY - 24)
         }
         if present { setupStatus() }
-        board.refreshDate()
-        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.board.refreshDate() }
+        refreshDates()
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshDates() }
+        for event in [NSNotification.Name.NSCalendarDayChanged, NSNotification.Name.NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(clockChanged), name: event, object: nil)
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(clockChanged), name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification,
             object: nil)
@@ -139,38 +151,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if store != nil { show() }
         return true
     }
-    func windowDidMove(_ notification: Notification) {
-        guard !positioning && panel.isVisible else { return }
-        let frame = panel.frame
-        let dx = state.compact ? (boardWidth - miniWidth) : 0
-        anchor = NSPoint(x: frame.minX - dx, y: frame.maxY)
-        UserDefaults.standard.set(anchor.x, forKey: "left")
-        UserDefaults.standard.set(anchor.y, forKey: "top")
-    }
-    @objc func screensChanged() { if store != nil { fit(panel.frame.size) } }
-    func fit(_ size: NSSize) {
-        positioning = true
-        defer { positioning = false }
-        let right = NSPoint(x: anchor.x + boardWidth - 2, y: anchor.y - 2)
-        let useScreen =
-            NSScreen.screens.first { $0.frame.contains(right) } ?? NSScreen.screens.first { $0.frame.contains(anchor) }
-            ?? screen
-        let visible = useScreen.visibleFrame
-        let wanted = NSRect(
-            x: anchor.x + boardWidth - size.width, y: anchor.y - size.height, width: size.width, height: size.height)
-        let overlap = NSScreen.screens.map { $0.visibleFrame.intersection(wanted) }.filter { !$0.isNull }
-        // Respect a position the user chose across two neighbouring displays.
-        let spansDisplays =
-            overlap.count > 1
-            && overlap.reduce(CGFloat.zero) { $0 + $1.width * $1.height } >= size.width * size.height - 1
-        let upperX = visible.maxX - size.width
-        let x = max(visible.minX, min(upperX, anchor.x + boardWidth - size.width))
-        let y = max(visible.minY, min(visible.maxY - size.height, anchor.y - size.height))
-        let frame = spansDisplays ? wanted : NSRect(origin: .init(x: x, y: y), size: size)
-        if frame != panel.frame {
-            panel.setFrame(frame, display: true)
-            panel.invalidateShadow()
-        }
+    @objc func clockChanged() { refreshDates() }
+    func refreshDates(now: Date = Date()) {
+        let updated = DayLabels(now: now)
+        board.refreshDate(now)
+        guard updated != days else { return }
+        days = updated
+        rows.forEach { $0.refreshDate(updated) }
     }
     func show() {
         screensChanged()
@@ -182,6 +169,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     func toggleCompact() {
         panel.makeFirstResponder(nil)
+        miniSelection = nil
         change { $0.compact.toggle() }
     }
     func togglePin() { change { $0.pinned.toggle() } }
@@ -204,99 +192,82 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         board.state = state
         let mini = state.compact
-        board.layer?.cornerRadius = mini ? 24 : 22
+        surface.layer?.cornerRadius = mini ? 24 : 22
         headerButtons.forEach { $0.removeFromSuperview() }
-        headerButtons = []
-        if mini {
-            headerButtons.append(
-                ActionButton(.bare, "plus", "添加待办", .init(x: 119, y: 9, width: 28, height: 30), 14) { [weak self] in
-                    self?.newEntry()
-                })
-        } else {
-            headerButtons.append(
-                ActionButton(
-                    state.pinned ? .pin : .header, state.pinned ? "pin.fill" : "pin",
-                    state.pinned ? "取消置顶  ⌘P" : "悬浮置顶  ⌘P", .init(x: 234, y: 13, width: 29, height: 29), 12
-                ) { [weak self] in self?.togglePin() })
-        }
-        headerButtons.append(
-            ActionButton(
-                mini ? .bare : .header, mini ? "arrow.up.left.and.arrow.down.right" : "minus",
-                mini ? "展开清单  ⌘M" : "收成小条  ⌘M", .init(x: mini ? 147 : 269, y: mini ? 9 : 13, width: 29, height: 29),
-                mini ? 12 : 14
-            ) { [weak self] in self?.toggleCompact() })
-        headerButtons.append(
-            ActionButton(
-                mini ? .bare : .header, "ellipsis", "更多选项",
-                .init(x: mini ? 175 : 304, y: mini ? 9 : 13, width: 29, height: 29), 14
-            ) { [weak self] in self?.openMenu() })
-        headerButtons.forEach { board.addSubview($0) }
+        headerButtons.removeAll()
+        board.page = nil
+        board.toolTip = nil
         input.isHidden = mini
         plus.isHidden = mini
         refreshInput()
         rows.removeAll()
         document.subviews.forEach { $0.removeFromSuperview() }
-        let pending = state.pending
-        let complete = state.completed
-        var y: CGFloat = 0
-        func insertRows(_ items: [Entry]) {
-            for item in items {
-                let row = Row(item, y)
-                row.attach(to: self)
-                rows.append(row)
-                document.addSubview(row)
-                y += row.frame.height
-            }
-        }
-        insertRows(pending)
-        if state.expanded && !complete.isEmpty {
-            if !pending.isEmpty {
-                document.addSubview(DividerView(frame: NSRect(x: 0, y: y, width: rowWidth, height: 28)))
-                y += 28
-            }
-            insertRows(complete)
-        }
-        let empty = y == 0
-        let h = empty ? 155 : min(293, y + 9)
-        let foot = !state.entries.isEmpty || board.feedback != nil
-        let height = mini ? 48 : topOfRows + h + (foot ? footerHeight : 0)
-        scroll.isHidden = mini || empty
-        let offset = scroll.contentView.bounds.minY
-        document.frame = NSRect(x: 0, y: 0, width: rowWidth, height: max(h, y + 6))
-        scroll.frame = NSRect(x: 10, y: topOfRows, width: rowWidth, height: h)
-        scroll.contentView.scroll(to: .init(x: 0, y: max(0, min(offset, document.frame.height - h))))
-        scroll.reflectScrolledClipView(scroll.contentView)
         footer?.removeFromSuperview()
         undoButton?.removeFromSuperview()
         footer = nil
         undoButton = nil
-        if !mini && foot {
-            if board.feedback != nil {
-                undoButton = ActionButton(.undo, "", "撤销  ⌘Z", .init(x: 280, y: height - 38, width: 54, height: 30)) {
-                    [weak self] in self?.undo()
-                }
-                board.addSubview(undoButton!)
-            } else if !complete.isEmpty {
-                let title = "已完成 \(complete.count)"
-                let width = max(
-                    92,
-                    ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 34)
-                footer = ActionButton(
-                    .foot, state.expanded ? "chevron.up" : "chevron.down", state.expanded ? "隐藏已完成" : "显示已完成",
-                    .init(x: boardWidth - 14 - width, y: height - 38, width: width, height: 30)
-                ) { [weak self] in
-                    guard let self else { return }
-                    if self.change({ $0.expanded.toggle() }) {
-                        if self.state.expanded { self.rows.first(where: { $0.item.isDone })?.scrollToVisible() }
-                    }
-                }
-                footer?.footerTitle = title
-                board.addSubview(footer!)
+        scroll.isHidden = mini
+        status?.button?.toolTip = "浮笺 · 剩余 \(state.remaining) 项\n点按显示或隐藏，右键打开菜单"
+        if !mini {
+            buildHeader()
+            buildList()
+        }
+        layoutPanel()
+    }
+
+    private func buildHeader() {
+        let rect = NSRect(x: 0, y: 13, width: 29, height: 29)
+        headerButtons = [
+            ActionButton(
+                state.pinned ? .pin : .header, state.pinned ? "pin.fill" : "pin",
+                state.pinned ? "取消置顶  ⌘P" : "悬浮置顶  ⌘P", rect, 12
+            ) { [weak self] in self?.togglePin() },
+            ActionButton(.header, "minus", "收成小条  ⌘M", rect, 14) { [weak self] in self?.toggleCompact() },
+            ActionButton(.header, "ellipsis", "更多选项", rect, 14) { [weak self] in self?.openMenu() },
+        ]
+        headerButtons.forEach { board.addSubview($0) }
+    }
+
+    private func buildList() {
+        let pending = state.pending
+        let complete = state.completed
+        let rowWidth = min(preferences.width, displayBounds.width) - 20
+        func insertRows(_ items: [Entry]) {
+            for item in items {
+                let row = Row(item, width: rowWidth, days: days)
+                row.attach(to: self)
+                rows.append(row)
+                document.addSubview(row)
             }
         }
-        fit(.init(width: mini ? miniWidth : boardWidth, height: height))
-        board.needsDisplay = true
-        status?.button?.toolTip = "浮笺 · 剩余 \(pending.count) 项\n点按显示或隐藏，右键打开菜单"
+        insertRows(pending)
+        if state.expanded && !complete.isEmpty {
+            if !pending.isEmpty { document.addSubview(DividerView()) }
+            insertRows(complete)
+        }
+        if board.feedback != nil {
+            let button = ActionButton(.undo, "", "撤销  ⌘Z", .init(x: 0, y: 0, width: 54, height: 30)) { [weak self] in
+                self?.undo()
+            }
+            board.addSubview(button)
+            undoButton = button
+        } else if !complete.isEmpty {
+            let title = "已完成 \(complete.count)"
+            let width = max(
+                92, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 34)
+            let button = ActionButton(
+                .foot, state.expanded ? "chevron.up" : "chevron.down", state.expanded ? "隐藏已完成" : "显示已完成",
+                .init(x: 0, y: 0, width: width, height: 30)
+            ) { [weak self] in
+                guard let self else { return }
+                if self.change({ $0.expanded.toggle() }) && self.state.expanded {
+                    self.rows.first(where: { $0.item.isDone })?.scrollToVisible()
+                }
+            }
+            button.footerTitle = title
+            board.addSubview(button)
+            footer = button
+        }
     }
 }
 extension Row {

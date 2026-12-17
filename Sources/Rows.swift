@@ -14,8 +14,8 @@ func taskText(_ entry: Entry, _ p: Palette) -> NSAttributedString {
 
 final class Row: Canvas {
     let item: Entry
-    let textHeight: CGFloat
-    let dateLine: String
+    private(set) var textHeight: CGFloat = 0
+    private(set) var dateLine = ""
     var edit: (() -> Void)?
     var menuHandler: (() -> Void)?
     var tracking: NSTrackingArea?
@@ -25,23 +25,50 @@ final class Row: Canvas {
     private var editorHost: NSScrollView?
     private var editButtons = [ActionButton]()
     var titleRect: NSRect {
-        NSRect(x: 44, y: floor((bounds.height - textHeight - 18) / 2), width: Self.available, height: textHeight + 1)
+        NSRect(x: 44, y: floor((bounds.height - textHeight - 18) / 2), width: available, height: textHeight + 1)
     }
     var dropLine = 0 { didSet { needsDisplay = true } }
-    static var available: CGFloat { rowWidth - 107 }
-    init(_ item: Entry, _ y: CGFloat) {
+    var available: CGFloat { bounds.width - 107 }
+    init(_ item: Entry, width: CGFloat, days: DayLabels) {
         self.item = item
-        dateLine = item.dateLine
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        place(width: width, y: 0)
+        refreshDate(days)
+    }
+    func refreshDate(_ days: DayLabels) {
+        dateLine = days.line(for: item)
+        setAccessibilityLabel(item.text + "，" + dateLine)
+        toolTip = item.text + "\n" + item.fullDateLine
+        needsDisplay = true
+    }
+    func place(width: CGFloat, y: CGFloat) {
+        guard width != bounds.width else {
+            if frame.minY != y { setFrameOrigin(.init(x: 0, y: y)) }
+            return
+        }
         let height = taskText(item, Palette(dark: false)).boundingRect(
-            with: .init(width: Self.available, height: 1000),
+            with: .init(width: width - 107, height: 1000),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         ).height
         textHeight = min(ceil(height), 62)
-        super.init(frame: .init(x: 0, y: y, width: rowWidth, height: max(54, textHeight + 34)))
-        if height > 62 { toolTip = item.text }
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(item.text + "，" + dateLine)
+        let dx = width - bounds.width
+        let oldMid = floor((bounds.height - 18) / 2)
+        frame = .init(x: 0, y: y, width: width, height: max(54, textHeight + 34))
+        let dy = floor((bounds.height - 18) / 2) - oldMid
+        for button in subviews.compactMap({ $0 as? ActionButton }) {
+            let leading = button.kind == .check || button.kind == .checked || button.kind == .grip
+            button.frame = button.frame.offsetBy(dx: leading ? 0 : dx, dy: dy)
+        }
+        if let editor, let editorHost {
+            editor.maxSize = .init(width: available, height: .greatestFiniteMagnitude)
+            editor.minSize = titleRect.size
+            editorHost.frame = titleRect
+            editor.setFrameSize(.init(width: available, height: max(titleRect.height, editor.frame.height)))
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
+        needsDisplay = true
     }
     required init?(coder: NSCoder) { fatalError() }
     func attach(to app: AppController) {
@@ -52,14 +79,16 @@ final class Row: Canvas {
             .init(x: 7, y: y - 15, width: 30, height: 30)
         ) { [weak app] in app?.check(id) }
         addSubview(check)
-        let more = ActionButton(.bare, "ellipsis", "更多操作", .init(x: 292, y: y - 13, width: 27, height: 26)) {
+        let more = ActionButton(
+            .bare, "ellipsis", "更多操作", .init(x: bounds.width - 36, y: y - 13, width: 27, height: 26)
+        ) {
             [weak self] in self?.menuHandler?()
         }
         controls.append(more)
         if !item.isDone {
             let star = ActionButton(
                 item.starred ? .starred : .star, item.starred ? "star.fill" : "star",
-                item.starred ? "取消重要" : "标为重要", .init(x: 266, y: y - 13, width: 25, height: 26), 13
+                item.starred ? "取消重要" : "标为重要", .init(x: bounds.width - 62, y: y - 13, width: 25, height: 26), 13
             ) {
                 [weak app] in app?.star(id)
             }
@@ -113,8 +142,11 @@ final class Row: Canvas {
         addSubview(host)
         let y = floor(rect.midY - 13)
         editButtons = [
-            ActionButton(.bare, "xmark", "取消编辑  Esc", .init(x: 266, y: y, width: 25, height: 26), 11) { finish(false) },
-            ActionButton(.submit, "checkmark", "保存修改  回车", .init(x: 293, y: y, width: 26, height: 26), 12) {
+            ActionButton(.bare, "xmark", "取消编辑  Esc", .init(x: bounds.width - 62, y: y, width: 25, height: 26), 11) {
+                finish(false)
+            },
+            ActionButton(.submit, "checkmark", "保存修改  回车", .init(x: bounds.width - 35, y: y, width: 26, height: 26), 12)
+            {
                 finish(true)
             },
         ]
@@ -159,7 +191,7 @@ final class Row: Canvas {
         }
         label(
             dateLine, 11, .regular, p.detail,
-            .init(x: 44, y: textRect.maxY + 1, width: Self.available, height: 16))
+            .init(x: 44, y: textRect.maxY + 1, width: bounds.width - 58, height: 16))
         if dropLine != 0 {
             roundBox(.init(x: 6, y: dropLine < 0 ? 0 : bounds.maxY - 2, width: bounds.width - 12, height: 2), 1, p.mint)
         }
@@ -169,7 +201,7 @@ final class DividerView: Canvas {
     override func draw(_ dirtyRect: NSRect) {
         label("已完成", 11.5, .medium, theme.muted, .init(x: 14, y: 0, width: 58, height: 28))
         theme.hair.setFill()
-        NSRect(x: 66, y: 14, width: 246, height: 0.6).fill()
+        NSRect(x: 66, y: 14, width: bounds.width - 82, height: 0.6).fill()
     }
 }
 final class Composer: NSTextField {

@@ -16,6 +16,10 @@ func loginOption() -> MenuAction {
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let d = AppController()
+let suite = "FujianTests." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+d.preferences = WindowPreferences(defaults)
 precondition(loginOption().state == .off)
 loginOption().run()
 precondition(login.status == .enabled && loginOption().state == .on)
@@ -35,7 +39,7 @@ func capture(_ name: String) throws {
     d.board.layoutSubtreeIfNeeded()
     d.board.displayIfNeeded()
     guard CommandLine.arguments.count > 1 else { return }
-    let v = d.board
+    let v = d.surface
     let bitmap = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
     v.cacheDisplay(in: v.bounds, to: bitmap)
     try bitmap.representation(using: .png, properties: [:])!.write(
@@ -45,6 +49,10 @@ precondition(
     d.panel.level == .floating && !d.panel.hidesOnDeactivate && d.panel.collectionBehavior.contains(.canJoinAllSpaces))
 precondition(d.board.frame.height == 310 && d.rows.isEmpty)
 try capture("empty")
+d.toggleCompact()
+precondition(d.board.page?.item == nil && !d.headerButtons.contains { $0.kind == .check })
+d.toggleCompact()
+precondition(d.preferences.height == nil && d.panel.frame.height == 310)
 d.togglePin()
 precondition(d.panel.level == .normal && !d.state.pinned)
 d.togglePin()
@@ -99,10 +107,10 @@ try capture("light")
 d.footer?.fired()
 precondition(d.rows.count == 4 && d.state.expanded)
 let finished = d.rows.first { $0.item.id == ids[3] }!
-precondition(finished.dateLine.contains("完成 ") && finished.dateLine.contains("添加 "))
+precondition(finished.dateLine.contains("完成") && finished.dateLine.contains("添加"))
 precondition(
     d.rows.allSatisfy { row in
-        (row.dateLine as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width < Row.available
+        (row.dateLine as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width < row.available
     })
 try capture("dates")
 d.change { $0.theme = "dark" }
@@ -115,9 +123,35 @@ precondition(d.state.completed.first!.text == "修改已完成的任务" && d.st
 d.undo()
 precondition(d.state.completed.first == finished.item)
 d.toggleCompact()
-precondition(d.panel.frame.width == miniWidth && d.panel.frame.height == 48)
+precondition(d.panel.frame.width == defaultWidth && d.panel.frame.height == 48)
 precondition(d.input.isHidden && d.scroll.isHidden)
 try capture("small")
+precondition(d.board.page?.item?.id == ids[0] && d.board.page?.counter == "1/3")
+d.stepMini(-1)
+precondition(d.board.page?.item?.id == ids[2] && d.board.page?.counter == "3/3")
+d.stepMini(1)
+d.stepMini(1)
+precondition(d.board.page?.item?.id == ids[1])
+d.headerButtons.first(where: { $0.kind == .star })!.fired()
+precondition(d.board.page?.item?.starred == true && d.board.page?.item?.id == ids[1])
+d.undo()
+precondition(d.board.page?.item?.starred == false && d.board.page?.item?.id == ids[1])
+d.completeMini()
+precondition(d.state.remaining == 2 && d.board.page?.item?.id == ids[2])
+d.completeMini()
+precondition(d.state.remaining == 1 && d.board.page?.item?.id == ids[0])
+try capture("mini-single")
+d.completeMini()
+precondition(d.state.remaining == 0 && d.board.page?.item == nil)
+try capture("mini-done")
+d.undo()
+d.undo()
+d.undo()
+precondition(d.state.remaining == 3)
+d.change { $0.theme = "light" }
+d.stepMini(-d.board.page!.index)
+try capture("mini-light")
+print("PASS: mini selection, priority, cycle, completion, next task, all done and undo")
 d.toggleCompact()
 d.check(ids[3])
 precondition(d.state.remaining == 4)
@@ -138,6 +172,57 @@ try capture("long")
 d.rows.last!.edit?()
 try capture("inline-long")
 d.editingRow!.editor!.cancelOperation(nil)
+let wide = NSSize(width: 560, height: 480)
+d.panel.setFrame(.init(origin: d.panel.frame.origin, size: wide), display: true)
+precondition(d.preferences.width == 560 && d.preferences.height == 480)
+precondition(d.rows.last!.frame.width == 540 && d.input.frame.width == 450)
+precondition(d.rows[0].controls.first!.frame.maxX == 531)
+precondition(d.rows.allSatisfy { $0.frame.maxX == d.document.bounds.maxX })
+d.scroll.contentView.scroll(to: .zero)
+precondition(d.scroll.frame.width == 540 && d.submit.frame.maxX == 537)
+try capture("wide")
+d.rows.last!.edit?()
+let editField = d.editingRow!.editor!
+editField.string = "保留这份编辑内容"
+d.panel.setFrame(.init(origin: d.panel.frame.origin, size: minimumBoard), display: true)
+precondition(d.editingRow?.editor?.string == "保留这份编辑内容")
+d.editingRow!.editor!.cancelOperation(nil)
+d.rows.last!.scrollToVisible()
+try capture("narrow")
+precondition(d.rows.last!.bounds.width == minimumBoard.width - 20)
+precondition(d.panel.frame.size == minimumBoard)
+precondition(d.rows.allSatisfy { $0.titleRect.maxX <= $0.bounds.width - 60 })
+d.toggleCompact()
+try capture("mini-narrow")
+d.toggleCompact()
+precondition(d.panel.frame.size == minimumBoard)
+let alpha = OpacityControl(value: 1) { value in
+    d.preferences.opacity = value
+    d.applyAppearance()
+}
+alpha.slider.doubleValue = 72
+alpha.slide()
+precondition(abs(d.panel.alphaValue - 0.72) < 0.001)
+let saved = WindowPreferences(defaults)
+precondition(saved.width == 300 && saved.height == 260 && saved.opacity == 0.72)
+d.preferences.glass = true
+d.applyAppearance()
+precondition(!d.effect.isHidden && d.board.glass)
+try capture("glass")
+d.preferences.glass = false
+d.preferences.opacity = 1
+d.applyAppearance()
+d.resetSize()
+precondition(d.panel.frame.width == defaultWidth && d.preferences.height == nil && d.effect.isHidden)
+let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
+d.input.stringValue = "跨日时的草稿"
+d.startEdit(d.state.entries[0])
+d.refreshDates(now: tomorrow)
+precondition(d.rows[0].dateLine == "昨天添加" && d.input.stringValue == "跨日时的草稿" && d.editingRow != nil)
+d.finishEdit(save: false)
+d.input.stringValue = ""
+d.refreshDates()
+print("PASS: resize, long text, editing, persistence, mini restore, opacity, glass, reset and midnight refresh")
 d.check(ids[1])
 d.clearCompleted()
 precondition(d.state.entries.count == 4 && d.state.completed.isEmpty)

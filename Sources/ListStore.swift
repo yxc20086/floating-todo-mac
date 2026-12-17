@@ -16,12 +16,45 @@ struct Entry: Codable, Equatable, Identifiable {
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 
-    var dateLine: String {
+    var fullDateLine: String {
         let added = addedOn.map { "添加 " + $0.replacingOccurrences(of: "-", with: ".") } ?? "添加日期未记录"
         guard let doneAt else { return added }
         return added + "   ·   完成 " + Self.day(doneAt).replacingOccurrences(of: "-", with: ".")
     }
 }
+/// Relative display is derived from local calendar days. The original dates stay in the file.
+struct DayLabels: Equatable {
+    let today: String
+    let yesterday: String
+    let zone: TimeZone
+
+    init(now: Date = Date(), zone: TimeZone = .current) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        self.zone = zone
+        today = Entry.day(now, in: zone)
+        yesterday = Entry.day(calendar.date(byAdding: .day, value: -1, to: now)!, in: zone)
+    }
+
+    func short(_ day: String) -> String {
+        if day == today { return "今天" }
+        if day == yesterday { return "昨天" }
+        if day.prefix(5) == today.prefix(5) {
+            let parts = day.split(separator: "-")
+            if parts.count == 3, let month = Int(parts[1]), let date = Int(parts[2]) {
+                return "\(month)月\(date)日"
+            }
+        }
+        return day.replacingOccurrences(of: "-", with: ".")
+    }
+
+    func line(for item: Entry) -> String {
+        let added = item.addedOn.map { short($0) + "添加" } ?? "添加日期未记录"
+        guard let date = item.doneAt else { return added }
+        return added + "   ·   " + short(Entry.day(date, in: zone)) + "完成"
+    }
+}
+
 struct ListState: Codable, Equatable {
     var entries: [Entry] = []
     var pinned = true
