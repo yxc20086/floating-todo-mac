@@ -140,8 +140,12 @@ extension AppController {
     @discardableResult func layoutList(width: CGFloat, height: CGFloat?) -> CGFloat {
         surface.dismissTip()
         let rowWidth = width - 20
-        input.frame.size.width = width - 110
-        submit.frame.origin.x = width - 52
+        let centerY = board.composeFrame.midY
+        plus.frame = NSRect(x: 20, y: centerY - 15.5, width: 31, height: 31)
+        // A borderless field top-aligns text. Center the 14 pt font's single line, including CJK glyphs.
+        let lineHeight = max(18, input.intrinsicContentSize.height)
+        input.frame = NSRect(x: plus.frame.maxX, y: centerY - lineHeight / 2, width: width - 110, height: lineHeight)
+        submit.frame = NSRect(x: width - 52, y: centerY - 14.5, width: 29, height: 29)
         for (index, button) in headerButtons.enumerated() {
             button.frame.origin.x = width - 114 + CGFloat(index * 35)
         }

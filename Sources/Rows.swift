@@ -216,7 +216,7 @@ final class Composer: NSTextField {
     var placeholder = "添加待办…"
     var focusHandler: ((Bool) -> Void)?
     init() {
-        super.init(frame: NSRect(x: 51, y: 115, width: 238, height: 22))
+        super.init(frame: .zero)
         isBezeled = false
         drawsBackground = false
         focusRingType = .none

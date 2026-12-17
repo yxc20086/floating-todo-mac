@@ -115,8 +115,15 @@ final class ActionButton: NSButton {
             roundBox(area, area.height / 2, p.mix(0xFFFFFF, 0x112420, hot ? 0.92 : 0.62))
             fg = p.ink
         case .add:
-            fg = p.mint
-            weight = .semibold
+            let x = bounds.midX
+            let y = bounds.midY
+            let arm = point * 0.35
+            let cross = linePath(x - arm, y)
+            cross.line(to: NSPoint(x: x + arm, y: y))
+            cross.move(to: NSPoint(x: x, y: y - arm))
+            cross.line(to: NSPoint(x: x, y: y + arm))
+            paint(cross, p.mint, 1.9)
+            return
         case .submit:
             roundBox(area, 8, p.mint.withAlphaComponent(hot ? 1 : 0.90))
             fg = p.paper

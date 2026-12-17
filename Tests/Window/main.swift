@@ -35,9 +35,18 @@ let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? fm.removeItem(at: dir) }
 let f = dir.appendingPathComponent("test.json")
 try d.prepare(file: f, present: false)
+func checkComposerAlignment() {
+    let center = d.board.composeFrame.midY
+    precondition(d.plus.frame.midY == center && d.submit.frame.midY == center)
+    precondition(d.input.frame.midY == center && d.input.frame.height >= d.input.intrinsicContentSize.height)
+    if let editor = d.input.currentEditor() {
+        precondition(abs(editor.convert(editor.bounds, to: d.board).midY - center) <= 0.5)
+    }
+}
 func capture(_ name: String) throws {
     d.board.layoutSubtreeIfNeeded()
     d.board.displayIfNeeded()
+    if !d.state.compact { checkComposerAlignment() }
     guard CommandLine.arguments.count > 1 else { return }
     let v = d.surface
     let bitmap = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
@@ -56,7 +65,13 @@ precondition(d.preferences.height == nil && d.panel.frame.height == 310)
 d.togglePin()
 precondition(d.panel.level == .normal && !d.state.pinned)
 d.togglePin()
-d.input.stringValue = "整理明天的会议提纲"
+precondition(d.panel.makeFirstResponder(d.input))
+try capture("composer-focus")
+let composerEditor = d.input.currentEditor() as! NSTextView
+composerEditor.insertText("整理明天的会议提纲", replacementRange: NSRange(location: 0, length: 0))
+try capture("composer-input")
+precondition(d.panel.makeFirstResponder(nil))
+precondition(d.input.stringValue == "整理明天的会议提纲")
 d.submitInput()
 precondition(d.state.remaining == 1 && d.input.stringValue.isEmpty)
 d.input.stringValue = "下班路上取快递\n看 20 分钟书\n晚饭后去散步"

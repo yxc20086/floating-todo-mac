@@ -105,7 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self?.board.focused = focus
             self?.input.recolor()
         }
-        plus = ActionButton(.add, "plus", "新建待办  ⌘N", .init(x: 20, y: 110, width: 31, height: 31), 15) { [weak self] in
+        plus = ActionButton(.add, "plus", "新建待办  ⌘N", .zero, 15) { [weak self] in
             guard let self else { return }
             if self.input.stringValue.isEmpty {
                 self.focusInput()
@@ -113,7 +113,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 self.submitInput()
             }
         }
-        submit = ActionButton(.submit, "return", "按回车保存", .init(x: 296, y: 111, width: 29, height: 29), 12) {
+        submit = ActionButton(.submit, "return", "按回车保存", .zero, 12) {
             [weak self] in self?.submitInput()
         }
         board.addSubview(plus)
