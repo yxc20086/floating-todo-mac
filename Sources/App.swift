@@ -7,7 +7,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         contentRect: NSRect(x: 0, y: 0, width: defaultWidth, height: 320),
         styleMask: [.borderless, .nonactivatingPanel, .resizable],
         backing: .buffered, defer: false)
-    let surface = NSView()
+    let surface = TaskSurface()
     let effect = NSVisualEffectView()
     let board = Board()
     var preferences = WindowPreferences()
@@ -98,6 +98,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         scroll.hasHorizontalScroller = false
         scroll.documentView = document
         board.addSubview(scroll)
+        surface.trackTips(in: scroll.contentView)
         board.addSubview(input)
         input.delegate = self
         input.focusHandler = { [weak self] focus in
@@ -163,7 +164,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         screensChanged()
         panel.orderFrontRegardless()
     }
-    func hide() { if finishEdit() { panel.orderOut(nil) } }
+    func hide() {
+        surface.dismissTip()
+        if finishEdit() { panel.orderOut(nil) }
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         finishEdit() ? .terminateNow : .terminateCancel
     }
@@ -196,7 +200,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         headerButtons.forEach { $0.removeFromSuperview() }
         headerButtons.removeAll()
         board.page = nil
-        board.toolTip = nil
         input.isHidden = mini
         plus.isHidden = mini
         refreshInput()

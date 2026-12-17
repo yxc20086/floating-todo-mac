@@ -237,3 +237,56 @@ precondition(d.state == restart.state)
 print(
     "PASS: floating, pin, add, star, check, hide/show completed, appearance, mini, restore, delete, undo, clear, scrolling, reload"
 )
+
+func tip(_ view: NSView, x: CGFloat, y: CGFloat) -> String? {
+    d.surface.tip(at: view.convert(NSPoint(x: x, y: y), to: nil))
+}
+func titleTip(_ row: Row) -> String? {
+    tip(row, x: 50, y: row.titleRect.midY)
+}
+let longTitle = String(repeating: "确认发布前的检查清单，", count: 5) + "最后一项 ✅"
+let completedTitle = String(repeating: "abcdefgh123456", count: 10) + "END"
+d.change {
+    $0.entries = []
+    $0.add(longTitle)
+    $0.add("收件")
+    $0.add(completedTitle)
+    $0.entries[2].doneAt = Date()
+    $0.expanded = true
+}
+d.scroll.contentView.scroll(to: .zero)
+let first = d.rows[0]
+let second = d.rows[1]
+let done = d.rows[2]
+precondition(d.surface.trackingAreas.contains { $0.options.contains([.mouseMoved, .activeAlways]) })
+precondition(titleTip(first) == longTitle)
+precondition(titleTip(second) == nil)
+precondition(tip(first, x: 20, y: first.titleRect.midY) == nil)
+precondition(tip(second, x: 50, y: second.dateRect.midY) == second.item.fullDateLine)
+precondition(titleTip(done) == completedTitle)
+precondition(tip(done, x: 50, y: done.dateRect.midY) == done.item.fullDateLine)
+try capture("tips")
+d.startEdit(first.item)
+precondition(titleTip(first) == nil)
+d.finishEdit(save: false)
+d.panel.setFrame(NSRect(origin: d.panel.frame.origin, size: NSSize(width: 560, height: 480)), display: true)
+precondition(titleTip(first) == nil)
+d.panel.setFrame(NSRect(origin: d.panel.frame.origin, size: minimumBoard), display: true)
+d.scroll.contentView.scroll(to: NSPoint(x: 0, y: second.frame.minY + second.titleRect.minY + 4))
+precondition(titleTip(second) == second.item.text)
+d.toggleCompact()
+precondition(tip(d.board, x: 56, y: 24) == longTitle)
+precondition(tip(d.board, x: 24, y: 24) == nil)
+precondition(tip(d.board, x: d.board.page!.titleRect.maxX + 10, y: 24) == nil)
+d.stepMini(1)
+precondition(tip(d.board, x: 56, y: 24) == nil)
+d.stepMini(-1)
+precondition(tip(d.board, x: 56, y: 24) == longTitle)
+let screenArea = NSRect(x: -1440, y: -120, width: 1440, height: 860)
+for point in [NSPoint(x: -1438, y: 735), NSPoint(x: -3, y: -115)] {
+    let window = TaskTip(text: completedTitle, near: point, visible: screenArea, dark: point.x < -10)
+    precondition(screenArea.contains(window.frame) && !window.frame.contains(point))
+    precondition(window.ignoresMouseEvents && !window.canBecomeKey && !window.canBecomeMain)
+    precondition(window.frame.height > 50 && window.contentView?.accessibilityLabel() == completedTitle)
+}
+print("PASS: mini and expanded hover, controls, editing, dates, completed, resize, scroll clipping and screen edges")

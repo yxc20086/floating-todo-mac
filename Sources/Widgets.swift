@@ -153,6 +153,14 @@ final class ActionButton: NSButton {
 final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown:
+            (contentView as? TaskSurface)?.dismissTip()
+        default: break
+        }
+        super.sendEvent(event)
+    }
     var keys: ((String) -> Bool)?
     var step: ((Int) -> Bool)?
     override func keyDown(with event: NSEvent) {

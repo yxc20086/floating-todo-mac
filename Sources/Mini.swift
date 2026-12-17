@@ -2,12 +2,15 @@ import AppKit
 
 /// One pending task at a time. Reuse the order and completion action of the expanded list.
 struct MiniPage {
+    static let titleSize: CGFloat = 13.5
     let item: Entry?
     let index: Int
     let count: Int
     let counter: String
     let counterWidth: CGFloat
-    init(pending: [Entry], selected: UUID?) {
+    let titleRect: NSRect
+    let clipped: Bool
+    init(pending: [Entry], selected: UUID?, width: CGFloat) {
         let i = pending.firstIndex(where: { $0.id == selected }) ?? 0
         index = i
         item = pending.isEmpty ? nil : pending[i]
@@ -20,6 +23,11 @@ struct MiniPage {
                 (sample as NSString).size(withAttributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
                 ]).width) + 6)
+        let arrows: CGFloat = count > 1 ? 48 : 0
+        let starX = width - 69 - counterWidth - arrows - 27
+        titleRect = NSRect(x: 44, y: 0, width: max(20, starX - 44), height: miniHeight)
+        let font = NSFont.systemFont(ofSize: Self.titleSize, weight: .medium)
+        clipped = ((item?.text ?? "") as NSString).size(withAttributes: [.font: font]).width > titleRect.width
     }
 }
 
@@ -40,12 +48,12 @@ extension AppController {
     }
 
     func layoutMini(width: CGFloat) {
+        surface.dismissTip()
         headerButtons.forEach { $0.removeFromSuperview() }
         headerButtons.removeAll()
-        let page = MiniPage(pending: state.pending, selected: miniSelection)
+        let page = MiniPage(pending: state.pending, selected: miniSelection, width: width)
         board.page = page
         miniSelection = page.item?.id
-        board.toolTip = page.item?.text
         func add(
             _ type: ActionButton.Kind, _ symbol: String, _ hint: String, _ x: CGFloat, _ w: CGFloat, _ size: CGFloat,
             _ block: @escaping () -> Void
@@ -63,10 +71,9 @@ extension AppController {
                 }
                 add(.bare, "chevron.right", "下一条待办", edge - 24, 24, 10.5) { [weak self] in self?.stepMini(1) }
             }
-            let starX = edge - page.counterWidth - (page.count > 1 ? 48 : 0) - 27
             add(
                 item.starred ? .starred : .star, item.starred ? "star.fill" : "star",
-                item.starred ? "取消重要" : "标为重要", starX, 25, 12
+                item.starred ? "取消重要" : "标为重要", page.titleRect.maxX, 25, 12
             ) { [weak self] in self?.star(item.id) }
         } else {
             add(.bare, "plus", "添加待办", width - 98, 28, 14) { [weak self] in self?.newEntry() }
@@ -92,7 +99,7 @@ extension Board {
         let edge = bounds.width - 69
         let step: CGFloat = page.count > 1 ? 24 : 0
         let counterX = edge - step - page.counterWidth
-        label(item.text, 13.5, .medium, p.ink, .init(x: 44, y: 0, width: max(20, counterX - step - 70), height: 48))
+        label(item.text, MiniPage.titleSize, .medium, p.ink, page.titleRect)
         label(
             page.counter, 11.5, .medium, p.detail, .init(x: counterX, y: 0, width: page.counterWidth, height: 48),
             align: .center)

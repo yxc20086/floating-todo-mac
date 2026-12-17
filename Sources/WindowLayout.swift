@@ -138,6 +138,7 @@ extension AppController {
 
     /// Reflow existing views during a native resize without replacing the active text editor.
     @discardableResult func layoutList(width: CGFloat, height: CGFloat?) -> CGFloat {
+        surface.dismissTip()
         let rowWidth = width - 20
         input.frame.size.width = width - 110
         submit.frame.origin.x = width - 52

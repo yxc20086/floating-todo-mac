@@ -15,6 +15,7 @@ func taskText(_ entry: Entry, _ p: Palette) -> NSAttributedString {
 final class Row: Canvas {
     let item: Entry
     private(set) var textHeight: CGFloat = 0
+    private var clipped = false
     private(set) var dateLine = ""
     var edit: (() -> Void)?
     var menuHandler: (() -> Void)?
@@ -26,6 +27,15 @@ final class Row: Canvas {
     private var editButtons = [ActionButton]()
     var titleRect: NSRect {
         NSRect(x: 44, y: floor((bounds.height - textHeight - 18) / 2), width: available, height: textHeight + 1)
+    }
+    var dateRect: NSRect {
+        NSRect(x: 44, y: titleRect.maxY + 1, width: bounds.width - 58, height: 16)
+    }
+    func tip(at point: NSPoint) -> String? {
+        guard editor == nil else { return nil }
+        if dateRect.contains(point) { return item.fullDateLine }
+        guard titleRect.contains(point), clipped || !visibleRect.contains(titleRect) else { return nil }
+        return item.text
     }
     var dropLine = 0 { didSet { needsDisplay = true } }
     var available: CGFloat { bounds.width - 107 }
@@ -40,7 +50,6 @@ final class Row: Canvas {
     func refreshDate(_ days: DayLabels) {
         dateLine = days.line(for: item)
         setAccessibilityLabel(item.text + "，" + dateLine)
-        toolTip = item.text + "\n" + item.fullDateLine
         needsDisplay = true
     }
     func place(width: CGFloat, y: CGFloat) {
@@ -53,6 +62,7 @@ final class Row: Canvas {
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         ).height
         textHeight = min(ceil(height), 62)
+        clipped = height > textHeight
         let dx = width - bounds.width
         let oldMid = floor((bounds.height - 18) / 2)
         frame = .init(x: 0, y: y, width: width, height: max(54, textHeight + 34))
@@ -189,9 +199,7 @@ final class Row: Canvas {
             taskText(item, p).draw(
                 with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
         }
-        label(
-            dateLine, 11, .regular, p.detail,
-            .init(x: 44, y: textRect.maxY + 1, width: bounds.width - 58, height: 16))
+        label(dateLine, 11, .regular, p.detail, dateRect)
         if dropLine != 0 {
             roundBox(.init(x: 6, y: dropLine < 0 ? 0 : bounds.maxY - 2, width: bounds.width - 12, height: 2), 1, p.mint)
         }
