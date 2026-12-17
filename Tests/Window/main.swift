@@ -57,10 +57,49 @@ func capture(_ name: String) throws {
 precondition(
     d.panel.level == .floating && !d.panel.hidesOnDeactivate && d.panel.collectionBehavior.contains(.canJoinAllSpaces))
 precondition(d.board.frame.height == 310 && d.rows.isEmpty)
+// Keep the same instant fixed across time zones and check one complete local day.
+var utc = Calendar(identifier: .gregorian)
+utc.timeZone = TimeZone(secondsFromGMT: 0)!
+var east = utc
+east.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+let midnight = Date(timeIntervalSince1970: 0)
+precondition(LandscapeTime(midnight, calendar: utc).minuteOfDay == 0)
+precondition(LandscapeTime(midnight, calendar: east).minuteOfDay == 480)
+let scale = minimumBoard.width / defaultWidth
+let pin = d.headerButtons[0].frame.offsetBy(dx: minimumBoard.width - d.board.bounds.width, dy: 0)
+for minute in 0..<1440 {
+    let t = LandscapeTime(midnight.addingTimeInterval(Double(minute * 60)), calendar: utc)
+    precondition(t.minuteOfDay == minute)
+    for level in [t.sunlight, t.starlight, t.lamps] { precondition((0...1).contains(level)) }
+    for (point, strength) in [(t.sun, t.sunlight), (t.moon, t.starlight)] where strength > 0 {
+        let distance = hypot(point.x * scale - pin.midX, point.y * scale - pin.midY)
+        precondition(distance > pin.width / 2 + 15 * scale)
+    }
+}
+func localTime(_ hour: Int, _ minute: Int = 0) -> Date {
+    Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date())!
+}
+d.refreshDates(now: localTime(6, 45))
+let sunrise = d.board.landscapeTime
+let stamp = d.board.stamp
+d.refreshDates(now: localTime(12, 30))
+let noon = d.board.landscapeTime
+precondition(noon.sun.y < sunrise.sun.y && noon.sunlight == 1 && noon.lamps == 0)
+d.refreshDates(now: localTime(17, 45))
+precondition(d.board.landscapeTime.sun.y > noon.sun.y && d.board.landscapeTime.lamps > 0)
+d.refreshDates(now: localTime(21, 30))
+let nightSky = d.board.landscapeTime
+precondition(nightSky.starlight == 1 && nightSky.lamps == 1 && nightSky.sunlight == 0)
+precondition(d.board.stamp == stamp && d.state.theme == "system")
+d.refreshDates()
+print("PASS: local time, time zones, same-day sky changes, night lighting and pin clearance for all 1440 minutes")
 try capture("empty")
 d.toggleCompact()
 precondition(d.board.page?.item == nil && !d.headerButtons.contains { $0.kind == .check })
+d.refreshDates(now: localTime(21, 30))
 d.toggleCompact()
+precondition(d.board.landscapeTime == nightSky)
+d.refreshDates()
 precondition(d.preferences.height == nil && d.panel.frame.height == 310)
 d.togglePin()
 precondition(d.panel.level == .normal && !d.state.pinned)
@@ -127,9 +166,14 @@ precondition(
     d.rows.allSatisfy { row in
         (row.dateLine as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width < row.available
     })
+d.change { $0.theme = "light" }
+d.refreshDates(now: localTime(8, 30))
 try capture("dates")
 d.change { $0.theme = "dark" }
+precondition(d.board.landscapeTime.minuteOfDay == 510)
+d.refreshDates(now: localTime(21, 30))
 try capture("night")
+d.refreshDates()
 d.startEdit(finished.item)
 d.editingRow!.editor!.string = "修改已完成的任务"
 try capture("inline-night")

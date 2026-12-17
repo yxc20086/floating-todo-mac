@@ -128,7 +128,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if present { setupStatus() }
         refreshDates()
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshDates() }
-        for event in [NSNotification.Name.NSCalendarDayChanged, NSNotification.Name.NSSystemTimeZoneDidChange] {
+        for event in [NSNotification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(clockChanged), name: event, object: nil)
         }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -161,6 +161,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         rows.forEach { $0.refreshDate(updated) }
     }
     func show() {
+        refreshDates()
         screensChanged()
         panel.orderFrontRegardless()
     }

@@ -253,14 +253,17 @@ final class Board: DragSurface {
         }
     }
     var stamp = ""
+    private(set) var landscapeTime = LandscapeTime(Date())
     func refreshDate(_ date: Date) {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "zh_CN")
         fmt.dateFormat = "M月d日  EEEE"
         let now = fmt.string(from: date)
-        if stamp != now {
+        let time = LandscapeTime(date)
+        if stamp != now || time != landscapeTime {
             stamp = now
-            needsDisplay = true
+            landscapeTime = time
+            if !state.compact { setNeedsDisplay(NSRect(x: 0, y: 0, width: bounds.width, height: 102)) }
         }
     }
     override func draw(_ dirtyRect: NSRect) {
@@ -285,14 +288,14 @@ final class Board: DragSurface {
         sky.clip()
         if glass, let ctx = NSGraphicsContext.current?.cgContext {
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-            landscape(dark: night, paper: p.paper)
+            landscape(time: landscapeTime, dark: night, paper: p.paper)
             ctx.setBlendMode(.destinationOut)
             let gradient = NSGradient(starting: .black, ending: .clear)!
             gradient.draw(in: NSRect(x: 0, y: 0, width: 186, height: 102), angle: 0)
             gradient.draw(in: NSRect(x: 0, y: 90, width: defaultWidth, height: 12), angle: 270)
             ctx.endTransparencyLayer()
         } else {
-            landscape(dark: night, paper: p.paper)
+            landscape(time: landscapeTime, dark: night, paper: p.paper)
         }
         NSGraphicsContext.restoreGraphicsState()
         label("待办清单", 23, .semibold, p.ink, .init(x: 21, y: 16, width: 145, height: 35))
